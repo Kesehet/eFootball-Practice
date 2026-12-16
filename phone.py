@@ -217,6 +217,10 @@ class Phone:
             return
         dx, dy = play.target[0]-origin[0], play.target[1]-origin[1]
         length = hypot(dx, dy)
+        if play.kind == 'lofted pass':
+            x, y = 1760, 735
+            self.send_touch('pull', x, y, round(x+dx*218/length), round(y+dy*218/length), 138, 0)
+            return
         if play.kind == 'through ball':
             x, y = 1760, 735
             end_x, end_y = round(x+dx*220/length), round(y+dy*220/length)
@@ -698,6 +702,8 @@ class Drill:
                                                          and previous_stamp-possession_since >= .85),
                                           require_visual=self.orientation_gallery is not None, visual=visual,
                                           allow_turn=now-last_attack_turn >= 1.4,
+                                          allow_loft=(touch_ready and os.environ.get('EFOOTBALL_LOFTED_OUTLET') == '1'
+                                                      and possession_since is not None and previous_stamp-possession_since >= .22),
                                           allow_sprint=(possession_since is not None
                                                         and previous_stamp-possession_since >= .35),
                                           failed=tuple((kind, target) for stamp, kind, target in failed if now-stamp < 7))
@@ -885,7 +891,7 @@ class Drill:
                 next_input = sent+.08
             lead = play.target if play.kind == 'through ball' else None
             pending = PendingPlay(play, origin, sent, Reception(origin, play.receiver or play.target, lead)
-                                  if play.kind in ('pass', 'through ball', 'pass and go', 'throw-in', 'kickoff') else None)
+                                  if play.kind in PASS_KINDS or play.kind in ('throw-in', 'kickoff') else None)
         return f'Stopped. {self.stats.summary()}.'
 
     def finish_shot(self, pending):
