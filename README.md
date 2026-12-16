@@ -107,3 +107,9 @@ For held-out UNKNOWN cases, place 97×118 marker-aligned crops directly in the h
 crop-inference time. It does not report live capture latency, pass success, or Legend match
 performance. The thresholds and fixed crop are unvalidated on real matches; leave the
 feature off for unsupported views or until calibration results are acceptable.
+
+To collect footage during your normal phone test, run a single offline Exhibition with
+`python match.py --record-frames`. It saves up to 600 native-resolution samples at up
+to 5 FPS in the match's `frames` folder. Frame filenames and `play.log` share the same
+monotonic clock, so screenshots can be matched to turn and pass events. Recording is
+optional, has no effect on the visual mode switch, and doesn't upload footage.

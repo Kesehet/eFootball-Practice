@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from PIL import Image
+from frame_recorder import FrameRecorder
 from phone import Drill, Phone
 
 
@@ -19,22 +20,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=Path(__file__).parent / 'matches')
     parser.add_argument('--solo', action='store_true')
+    parser.add_argument('--record-frames', action='store_true',
+                        help='Save timestamped native-resolution gameplay samples')
+    parser.add_argument('--frame-limit', type=int, default=600)
     args = parser.parse_args()
+    if not 1 <= args.frame_limit <= 3000:
+        parser.error('--frame-limit must be between 1 and 3000')
     folder = args.output / time.strftime('%Y%m%d-%H%M%S')
     folder.mkdir(parents=True)
     print(folder, flush=True)
     stop = threading.Event()
     phone = Phone()
+    recorder = FrameRecorder(folder / 'frames', args.frame_limit) if args.record_frames else None
 
     def log(message):
-        line = time.strftime('%H:%M:%S ') + message
+        line = time.strftime('%H:%M:%S ') + f'[{time.monotonic():.6f}] ' + message
         with (folder / 'play.log').open('a', encoding='utf-8') as stream:
             print(line, file=stream)
         print(line, flush=True)
 
     def monitor():
-        check = 0
-        while not stop.wait(.6):
+        check = next_preview = 0
+        recording = recorder
+        while not stop.wait(.05 if recording and recording.count < recording.limit else .6):
             if (folder / 'STOP').exists():
                 stop.set()
                 return
@@ -43,7 +51,15 @@ def main():
                     phone.check_game()
                     check = time.monotonic() + 3
                 snapshot = phone.latest
-                if snapshot and time.monotonic()-snapshot[0] < 1:
+                now = time.monotonic()
+                if recording:
+                    try:
+                        recording.capture(snapshot, now)
+                    except OSError as error:
+                        log(f'Frame recording disabled: {error}')
+                        recording = None
+                if snapshot and now >= next_preview and now-snapshot[0] < 1:
+                    next_preview = now + .6
                     preview = Image.fromarray(snapshot[1]).resize((780, 360))
                     preview.save(folder / 'next.jpg', quality=90)
                     try:
