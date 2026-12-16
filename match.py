@@ -1,5 +1,6 @@
 """Run one Exhibition and preserve the decision log and interval screens."""
 import argparse
+import json
 import threading
 import time
 from pathlib import Path
@@ -20,10 +21,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=Path(__file__).parent / 'matches')
     parser.add_argument('--solo', action='store_true')
+    parser.add_argument('--attack-left', action='store_true',
+                        help='Resume open play when the human side already attacks the left goal')
+    parser.add_argument('--runtime-seconds', type=int,
+                        help='Stop the controller after this many real seconds without ending the match')
+    parser.add_argument('--trace', action='store_true',
+                        help='Write a sampled perception trace to the local decision log')
     parser.add_argument('--record-frames', action='store_true',
                         help='Save timestamped native-resolution gameplay samples')
     parser.add_argument('--frame-limit', type=int, default=600)
     args = parser.parse_args()
+    if args.runtime_seconds is not None and args.runtime_seconds < 1:
+        parser.error('--runtime-seconds must be positive')
     if not 1 <= args.frame_limit <= 3000:
         parser.error('--frame-limit must be between 1 and 3000')
     folder = args.output / time.strftime('%Y%m%d-%H%M%S')
@@ -71,17 +80,38 @@ def main():
                 log(f'Monitor stopped: {error}')
                 return
 
+    last_trace = 0
+    def update(radar, play):
+        nonlocal last_trace
+        now = time.monotonic()
+        if not args.trace or now-last_trace < 1:
+            return
+        last_trace = now
+        log('TRACE '+json.dumps({
+            'phase': radar.phase, 'visible': radar.controls_visible,
+            'team': len(radar.teammates), 'other': len(radar.opponents),
+            'carrier': radar.carrier, 'ball': radar.ball, 'selected': radar.selected,
+            'pending': play.kind if play else None,
+        }))
+
     worker = threading.Thread(target=monitor, daemon=True)
+    deadline = (threading.Timer(args.runtime_seconds, stop.set)
+                if args.runtime_seconds is not None else None)
     try:
         phone.start()
         worker.start()
-        drill = Drill(phone, True, log, stop, lambda *_: None, solo=args.solo,
+        if deadline:
+            deadline.daemon = True
+            deadline.start()
+        drill = Drill(phone, not args.attack_left, log, stop, update, solo=args.solo,
                       on_interval=interval_writer(folder))
         outcome = drill.run()
         log(outcome)
     except KeyboardInterrupt:
         log('Stopped by operator.')
     finally:
+        if deadline:
+            deadline.cancel()
         stop.set()
         if worker.is_alive():
             worker.join(6)
