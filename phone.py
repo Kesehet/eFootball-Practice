@@ -21,7 +21,7 @@ from space_play import PASS_KINDS, choose_space_play, visually_aligned
 from tactics import (PITCH_H, PITCH_W, Play, Reception, ball_visible_at_feet, choose_defense,
                      estimate_heading, infer_kickoff_direction, kickoff_shape,
                      match_hud_direction, match_interval, match_scoreboard_visible, read_radar,
-                     read_set_piece, selection_cursors, throw_in)
+                     read_set_piece, replay_banner, selection_cursors, throw_in)
 
 
 GAME = 'jp.konami.pesam/'
@@ -237,6 +237,10 @@ class Phone:
             x, y, radius, travel, hold = 470, 690, 185, 55, 145
             if hunt_ball and play.kind == 'recover' and length >= 13:
                 radius, travel, hold = 305, 72, 365
+            elif play.dash and play.kind in ('cover', 'recover') and length >= 15:
+                # Touch & Flick defensive dash uses a full left-side slide,
+                # not simultaneous right-side match-up pressure.
+                radius, travel, hold = 305, 72, 225
             if play.lane and length < 14:
                 hold = max(30, round(20*length-25))
         elif play.kind == 'turn':
@@ -443,6 +447,8 @@ class Drill:
         interval_attempts = 0
         interval_stage = None
         retry_interval_at = 0
+        replay_frames = 0
+        replay_skip_at = 0
         sign = 1 if self.attack_right else -1
         own_goal = 0 if self.attack_right else PITCH_W
 
@@ -540,6 +546,17 @@ class Drill:
                 self.log(f'Match HUD confirmed the change of ends. {direction}.')
                 if self.on_side is not None:
                     self.on_side(direction)
+            on_replay = not radar.controls_visible and not interval and replay_banner(frame)
+            replay_frames = replay_frames+1 if on_replay else 0
+            if on_replay:
+                if (replay_frames >= 3 and gesture_future is None and now >= replay_skip_at
+                        and now-previous_stamp <= .15 and not self.stop.is_set()):
+                    replay_skip_at = now+3
+                    # Non-control area beside the replay title, so an already-
+                    # ending replay cannot be turned into a gameplay input.
+                    self.phone.command('shell', 'input', 'tap', '470', '86')
+                    self.log('Skipping confirmed replay.')
+                continue
             previous = next(((stamp, state) for stamp, state in reversed(history)
                              if previous_stamp-stamp >= .23), None)
             earlier_stamp, earlier_radar = previous if previous else (previous_stamp, None)
