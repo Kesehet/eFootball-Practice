@@ -14,13 +14,14 @@ from math import dist, hypot
 import av
 import numpy as np
 
+from orientation import AppearanceGallery, OrientationTrack, observe
 from solo import choose_solo_play
 from space_model import GROUND_RELEASE, THROUGH_RELEASE
-from space_play import choose_space_play
+from space_play import PASS_KINDS, choose_space_play, visually_aligned
 from tactics import (PITCH_H, PITCH_W, Play, Reception, ball_visible_at_feet, choose_defense,
                      estimate_heading, infer_kickoff_direction, kickoff_shape,
                      match_hud_direction, match_interval, match_scoreboard_visible, read_radar,
-                     read_set_piece, throw_in)
+                     read_set_piece, selection_cursors, throw_in)
 
 
 GAME = 'jp.konami.pesam/'
@@ -370,7 +371,8 @@ class MatchStats:
 
 
 class Drill:
-    def __init__(self, phone, attack_right, log, stop, update, allow_feint=True, on_side=None, solo=False, on_interval=None):
+    def __init__(self, phone, attack_right, log, stop, update, allow_feint=True, on_side=None, solo=False, on_interval=None,
+                 orientation_gallery=None):
         self.phone = phone
         self.attack_right = attack_right
         self.log = log
@@ -381,6 +383,9 @@ class Drill:
         self.on_side = on_side
         self.on_interval = on_interval
         self.solo = solo
+        gallery_path = os.environ.get('EFOOTBALL_ORIENTATION_GALLERY')
+        self.orientation_gallery = (orientation_gallery if orientation_gallery is not None else
+                                    AppearanceGallery.load(gallery_path) if gallery_path and not solo else None)
 
     def run(self):
         with ThreadPoolExecutor(max_workers=1) as touches:
@@ -413,6 +418,9 @@ class Drill:
         last_throw = 0
         last_run = 0
         last_heading = None
+        orientation_track = OrientationTrack()
+        visual_after = 0
+        last_visual_turn = -10
         stalled_route = None
         kickoff_attempt_time = 0
         last_solo_feint = -10
@@ -447,8 +455,22 @@ class Drill:
                     gesture_future = None
                     continue
                 gesture_future = None
+                if pending and pending.play.kind == 'turn' and self.orientation_gallery is not None:
+                    orientation_track.reset()
+                    # Reject buffered frames captured before the gesture finished.
+                    visual_after = time.monotonic()
             radar = read_radar(frame)
             interval = match_interval(frame) if not radar.controls_visible else None
+            visual = None
+            if self.orientation_gallery is not None:
+                if (radar.controls_visible and radar.phase == 'own' and radar.selected and radar.carrier
+                        and dist(radar.selected, radar.carrier) <= 4 and previous_stamp > visual_after
+                        and not (pending and pending.play.kind == 'turn' and gesture_future is not None)):
+                    visual = orientation_track.update(
+                        observe(frame, selection_cursors(frame), classifier=self.orientation_gallery,
+                                timestamp=previous_stamp), radar.selected)
+                else:
+                    orientation_track.reset()
             interval_frames = interval_frames+1 if interval and interval == interval_candidate else 1
             interval_candidate = interval
             if interval and interval_frames >= 3:
@@ -469,6 +491,7 @@ class Drill:
                     recent.clear()
                     failed.clear()
                     history.clear()
+                    orientation_track.reset()
                     direction = 'Right goal' if self.attack_right else 'Left goal'
                     self.log(f'Half time. Switching ends and resuming toward the {direction.lower()}.')
                     if self.on_side is not None:
@@ -494,6 +517,8 @@ class Drill:
                 recent.clear()
                 failed.clear()
                 history.clear()
+                orientation_track.reset()
+                visual = None
                 direction = 'Right goal' if inferred else 'Left goal'
                 self.log(f'Match HUD confirmed the change of ends. {direction}.')
                 if self.on_side is not None:
@@ -539,6 +564,7 @@ class Drill:
                     self.log('Restart view still active. Waiting for the game to change state.')
                 continue
             if piece or phase == 'restart' or not radar.controls_visible:
+                orientation_track.reset()
                 normal_frames = 0
                 if now-last_view > 2 and not waiting:
                     waiting = True
@@ -628,6 +654,8 @@ class Drill:
                                           sample_seconds=sample_seconds, allow_feint=bool(can_feint),
                                           allow_carry=now-last_carry_fail > .65,
                                           allow_run=touch_ready and now-last_run > 5, allow_through=touch_ready,
+                                          require_visual=self.orientation_gallery is not None, visual=visual,
+                                          allow_turn=self.orientation_gallery is None or now-last_visual_turn > 1.4,
                                           failed=tuple((kind, target) for stamp, kind, target in failed if now-stamp < 7))
             else:
                 play = choose_defense(radar, self.attack_right, can_switch=now-last_switch > .85,
@@ -660,7 +688,19 @@ class Drill:
                         pending = None
                         recent.clear()
                     continue
-                if play.kind in defense or play.kind == 'clear':
+                if play.kind == 'turn' and self.orientation_gallery is not None:
+                    if phase != 'own' or not carrier or dist(carrier, pending.origin) > 13:
+                        pending = None
+                    elif visually_aligned(pending.origin, play.target, visual):
+                        self.log('Body turn visually confirmed. Rechecking available passing lanes.')
+                        pending = None
+                    elif now-visual_after < .45:
+                        continue
+                    else:
+                        self.log('Body turn unconfirmed. Replanning without assuming alignment.')
+                        failed.append((now, play.kind, play.target))
+                        pending = None
+                elif play.kind in defense or play.kind == 'clear':
                     if since < .1:
                         continue
                     if play.kind == 'switch':
@@ -750,11 +790,17 @@ class Drill:
                 continue
             if play is None or not origin:
                 continue
+            if (self.orientation_gallery is not None and play.kind in PASS_KINDS
+                    and not visually_aligned(origin, play.target, visual)):
+                continue
             if self.stop.is_set():
                 break
             self.log(f'{play.kind.title()} toward ({play.target[0]:.0f}, {play.target[1]:.0f}). {play.reason}.')
             gesture_future = touches.submit(self.phone.gesture, play, origin, hunt_ball=self.solo)
             sent = time.monotonic()
+            if play.kind == 'turn' and self.orientation_gallery is not None:
+                last_visual_turn = sent
+                orientation_track.reset()
             if play.kind in ('solo double touch', 'solo marseille turn'):
                 last_solo_feint = sent
             if play.kind == 'kickoff':
