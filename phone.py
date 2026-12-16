@@ -347,6 +347,16 @@ class Phone:
             raise ValueError(f'Unknown practice command: {command}')
 
 
+def progress_toward(origin, target, current):
+    if current is None:
+        return 0.0
+    dx, dy = target[0]-origin[0], target[1]-origin[1]
+    length = hypot(dx, dy)
+    if not length:
+        return 0.0
+    return ((current[0]-origin[0])*dx + (current[1]-origin[1])*dy)/length
+
+
 @dataclass
 class PendingPlay:
     play: Play
@@ -420,7 +430,8 @@ class Drill:
         last_heading = None
         orientation_track = OrientationTrack()
         visual_after = 0
-        last_visual_turn = -10
+        last_attack_turn = -10
+        possession_since = None
         stalled_route = None
         kickoff_attempt_time = 0
         last_solo_feint = -10
@@ -430,6 +441,7 @@ class Drill:
         interval_frames = 0
         halftime_advanced = False
         interval_attempts = 0
+        interval_stage = None
         retry_interval_at = 0
         sign = 1 if self.attack_right else -1
         own_goal = 0 if self.attack_right else PITCH_W
@@ -474,9 +486,13 @@ class Drill:
             interval_frames = interval_frames+1 if interval and interval == interval_candidate else 1
             interval_candidate = interval
             if interval and interval_frames >= 3:
+                if interval != interval_stage:
+                    interval_stage = interval
+                    interval_attempts = 0
+                    retry_interval_at = 0
                 if self.on_interval and (interval == 'fulltime' or not halftime_advanced):
                     try:
-                        self.on_interval(interval, frame)
+                        self.on_interval('halftime' if interval == 'halftime-menu' else interval, frame)
                     except OSError as exc:
                         self.log(f'Could not save match screen ({exc}).')
                 if interval == 'fulltime':
@@ -487,6 +503,7 @@ class Drill:
                     sign = -sign
                     own_goal = PITCH_W-own_goal
                     pending = previous_phase = previous_position = last_heading = None
+                    possession_since = None
                     stable = 0
                     recent.clear()
                     failed.clear()
@@ -564,8 +581,9 @@ class Drill:
                     self.log('Restart view still active. Waiting for the game to change state.')
                 continue
             if piece or phase == 'restart' or not radar.controls_visible:
-                orientation_track.reset()
                 normal_frames = 0
+                possession_since = None
+                orientation_track.reset()
                 if now-last_view > 2 and not waiting:
                     waiting = True
                     self.log('Waiting through a set piece, replay, or unreadable camera view.')
@@ -602,6 +620,10 @@ class Drill:
                 stable += 1
             else:
                 stable = 1 if position else 0
+            if phase != 'own':
+                possession_since = None
+            elif possession_since is None or (previous_position and dist(position, previous_position) >= 11):
+                possession_since = previous_stamp
             previous_phase, previous_position = phase, position
             if stable >= 2 and phase in ('own', 'opponent') and last_team != phase:
                 if phase == 'own':
@@ -655,7 +677,9 @@ class Drill:
                                           allow_carry=now-last_carry_fail > .65,
                                           allow_run=touch_ready and now-last_run > 5, allow_through=touch_ready,
                                           require_visual=self.orientation_gallery is not None, visual=visual,
-                                          allow_turn=self.orientation_gallery is None or now-last_visual_turn > 1.4,
+                                          allow_turn=now-last_attack_turn >= 1.4,
+                                          allow_sprint=(possession_since is not None
+                                                        and previous_stamp-possession_since >= .35),
                                           failed=tuple((kind, target) for stamp, kind, target in failed if now-stamp < 7))
             else:
                 play = choose_defense(radar, self.attack_right, can_switch=now-last_switch > .85,
@@ -700,6 +724,7 @@ class Drill:
                         self.log('Body turn unconfirmed. Replanning without assuming alignment.')
                         failed.append((now, play.kind, play.target))
                         pending = None
+                        continue
                 elif play.kind in defense or play.kind == 'clear':
                     if since < .1:
                         continue
@@ -731,12 +756,18 @@ class Drill:
                     elif play.kind.startswith('solo '):
                         short_touch = play.kind == 'solo carry' and dist(play.target, pending.origin) <= 11
                         movement = dist(carrier, pending.origin) if carrier else 0
-                        if movement >= (1.7 if short_touch else 2.5) and since >= .07:
+                        directed = play.kind in ('solo carry', 'solo sprint')
+                        progress = progress_toward(pending.origin, play.target, carrier)
+                        if (progress if directed else movement) >= (1.7 if short_touch else 2.5) and since >= .07:
                             stalled_route = None
                             if play.kind in ('solo double touch', 'solo marseille turn'):
                                 self.log('Possession retained after the feint input. Check the animation in the recording.')
                             else:
                                 self.log(f'{play.kind.title()} retained possession.')
+                        elif directed and since >= .09 and progress <= -3:
+                            stalled_route = play.target
+                            attempt_failed = True
+                            self.log(f'{play.kind.title()} moved opposite the chosen lane. Replanning.')
                         elif carrier and candidate[0] and candidate[0].kind in ('shoot', 'through ball'):
                             # A finishing or passing window can open during the touch.
                             stalled_route = None
@@ -753,8 +784,9 @@ class Drill:
                                 failed.append((now, play.kind, play.target))
                                 pending = None
                                 continue
-                    elif play.kind in ('carry', 'sprint', 'turn') and carrier and dist(carrier, pending.origin) >= 4 and since > .09:
-                        self.log(f'{play.kind.title()} confirmed.')
+                    elif (play.kind in ('carry', 'sprint', 'turn') and since > .09
+                          and progress_toward(pending.origin, play.target, carrier) >= 4):
+                        self.log(f'{play.kind.title()} moved toward the chosen lane.')
                     elif play.kind == 'feint' and carrier and since > .43:
                         self.log('Our team kept the ball after the skill input.')
                     elif result == 'target':
@@ -781,9 +813,12 @@ class Drill:
                         attempt_failed = True
                     else:
                         continue
+                    pending = None
                     if attempt_failed:
                         failed.append((now, play.kind, play.target))
-                    pending = None
+                        # This frame's candidate was ranked before the failure.
+                        # Plan again before issuing another attack command.
+                        continue
 
             play, origin = candidate
             if stable < 2 or now < next_input or time.monotonic()-previous_stamp > .15:
@@ -798,9 +833,10 @@ class Drill:
             self.log(f'{play.kind.title()} toward ({play.target[0]:.0f}, {play.target[1]:.0f}). {play.reason}.')
             gesture_future = touches.submit(self.phone.gesture, play, origin, hunt_ball=self.solo)
             sent = time.monotonic()
-            if play.kind == 'turn' and self.orientation_gallery is not None:
-                last_visual_turn = sent
-                orientation_track.reset()
+            if play.kind == 'turn':
+                last_attack_turn = sent
+                if self.orientation_gallery is not None:
+                    orientation_track.reset()
             if play.kind in ('solo double touch', 'solo marseille turn'):
                 last_solo_feint = sent
             if play.kind == 'kickoff':
