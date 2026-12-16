@@ -453,6 +453,22 @@ def choose_defense(radar, attack_right=True, *, can_switch=True, after_loss=Fals
             return Play('press', radar.ball, 'Stop the advancing carrier before the box')
     if loose and goal_side and gap <= 18 and rival_distance <= 11 and (cover or threat > 93):
         return Play('press', radar.ball, 'Close down the contested ball with cover behind')
+    # A carrier's marker often drops out under the ball. Inside the final
+    # third, protect the goal side against a dribble-speed counter instead
+    # of pulling the selected defender straight to a supposedly loose ball.
+    if (loose and previous and previous.ball and previous.phase in ('loose', 'opponent')
+            and .18 <= sample_seconds <= .45 and 10 < threat <= 76 and gap <= 36
+            and nearest(radar.ball, radar.teammates) > 8):
+        pace = dist(previous.ball, radar.ball) / sample_seconds
+        retreat = (previous.ball[0]-x)*side / sample_seconds
+        if 7 <= retreat <= pace <= 37:
+            if goal_side and gap <= 13:
+                return Play('press', radar.ball, 'Pressure a probable carrier at the edge of the box')
+            screen = defensive_lane_point(intercept, goal, radar.selected, start=10)
+            if dist(radar.selected, screen) >= 4:
+                return Play('cover', screen, 'Protect the goal side of the advancing ball',
+                            lane=(intercept, goal))
+            return None
     if loose and 4 <= gap <= 30 and (gap+4 < rival_distance or (threat > 112 and gap < 13)):
         return Play('recover', intercept, 'Step into the path of the loose ball')
     trigger = cover or after_loss or abs(y-PITCH_H/2) > 49
