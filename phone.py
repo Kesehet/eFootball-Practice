@@ -675,7 +675,9 @@ class Drill:
                     play = choose_space_play(radar, self.attack_right, tuple(recent), previous=earlier_radar,
                                           sample_seconds=sample_seconds, allow_feint=bool(can_feint),
                                           allow_carry=now-last_carry_fail > .65,
-                                          allow_run=touch_ready and now-last_run > 5, allow_through=touch_ready,
+                                          allow_run=touch_ready and now-last_run > 5,
+                                          allow_through=(touch_ready and possession_since is not None
+                                                         and previous_stamp-possession_since >= .85),
                                           require_visual=self.orientation_gallery is not None, visual=visual,
                                           allow_turn=now-last_attack_turn >= 1.4,
                                           allow_sprint=(possession_since is not None
@@ -824,6 +826,12 @@ class Drill:
             if stable < 2 or now < next_input or time.monotonic()-previous_stamp > .15:
                 continue
             if play is None or not origin:
+                continue
+            if (phase == 'own' and play.kind not in ('kickoff', 'throw-in')
+                    and abs(origin[0]-own_goal) <= 34
+                    and (possession_since is None or previous_stamp-possession_since < .22)):
+                # A defender's selection ring can overlap a rival's ball for
+                # a few frames in the box; don't switch to attacking taps yet.
                 continue
             if (self.orientation_gallery is not None and play.kind in PASS_KINDS
                     and not visually_aligned(origin, play.target, visual)):

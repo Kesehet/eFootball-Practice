@@ -15,10 +15,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(progress_toward((100, 70), (80, 70), (94, 70)), 6)
         self.assertEqual(progress_toward((100, 70), (120, 70), (100, 76)), 0)
 
-    def run_feed(self, planner, next_origin=None):
+    def run_feed(self, planner, next_origin=None, origin=(140, 77)):
         stop = threading.Event()
         frame = np.zeros((4, 4, 3), np.uint8)
-        origin = (140, 77)
         commands = []
         attack_flags = []
 
@@ -54,6 +53,15 @@ class RecoveryTests(unittest.TestCase):
         finally:
             guard.cancel()
         return commands, attack_flags, [call.args[0] for call in logger.call_args_list]
+
+    def test_one_transient_deep_own_phase_never_emits_an_attack(self):
+        def planner(radar, **kwargs):
+            return Play('pass', (50, 77), 'Outlet', (50, 77)) if not kwargs['allow_sprint'] else None
+
+        commands, flags, _ = self.run_feed(planner, origin=(14, 77))
+        # A guard delays attacking in the box, but does not block it forever.
+        self.assertEqual(commands, ['pass'])
+        self.assertGreater(len(flags), 10)
 
     def test_failed_turn_is_not_resubmitted_before_replanning(self):
         def planner(radar, **kwargs):
