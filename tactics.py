@@ -108,6 +108,27 @@ def match_hud_direction(frame):
     return None
 
 
+def replay_banner(frame):
+    if frame.shape[:2] != (HEIGHT, WIDTH) or match_scoreboard_visible(frame):
+        return False
+    # The yellow six-letter Replay label sits on a solid navy ribbon. Check
+    # glyph geometry and the navy margins, not just the background colour.
+    r, g, b = frame[58:108, 170:690].transpose(2, 0, 1)
+    glyphs = sorted((x, y, w, h) for (x, y, w, h, area), _ in
+                    components((r > 174) & (g > 170) & (b < 75))
+                    if 4 <= w <= 24 and 12 <= h <= 28 and 50 <= area <= 275)
+    blue = (r < 40) & (g < 40) & (b > 65) & (b < 145)
+    for j in range(len(glyphs)-5):
+        letters = glyphs[j:j+6]
+        left, right = letters[0][0], letters[-1][0]+letters[-1][2]
+        if (91 <= right-left <= 106 and max(y for _, y, _, _ in letters)-min(y for _, y, _, _ in letters) <= 10
+                and 112 <= left and right+112 <= blue.shape[1]
+                and blue[6:42,left-105:left-20].mean() >= .85
+                and blue[6:42,right+20:right+105].mean() >= .85):
+            return True
+    return False
+
+
 def is_halftime_menu(frame):
     # The 45:00 summary follows the yellow halftime banner. It has a different
     # button/card layout; the similar full-time menu lacks the four-digit clock.
@@ -365,6 +386,7 @@ class Play:
     run_to: Point | None = None
     lane: tuple[Point, Point] | None = None
     arrival_seconds: float | None = None
+    dash: bool = False
 
 
 def estimate_heading(current, previous, seconds):
@@ -467,7 +489,7 @@ def choose_defense(radar, attack_right=True, *, can_switch=True, after_loss=Fals
             screen = defensive_lane_point(intercept, goal, radar.selected, start=10)
             if dist(radar.selected, screen) >= 4:
                 return Play('cover', screen, 'Protect the goal side of the advancing ball',
-                            lane=(intercept, goal))
+                            lane=(intercept, goal), dash=dist(radar.selected, screen) >= 15)
             return None
     if loose and 4 <= gap <= 30 and (gap+4 < rival_distance or (threat > 112 and gap < 13)):
         return Play('recover', intercept, 'Step into the path of the loose ball')
