@@ -18,6 +18,8 @@ def signed_heading(origin, target, heading):
     if not heading:
         return 0
     length = dist(origin, target)
+    if length == 0:
+        return 0
     return ((target[0]-origin[0])*heading[0]+(target[1]-origin[1])*heading[1])/length
 
 
@@ -81,6 +83,7 @@ def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sam
     own_danger = 15 + 22*(1-min(own_depth, 115)/115)**2 * (1-.55*abs(y-CENTER)/CENTER)
     current_value = positional_value(origin, goal)
     candidates = []
+    turns = []
 
     def offer(play, safety, bonus=0):
         target = play.target
@@ -90,6 +93,16 @@ def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sam
         # Score retained territory, resulting threat and the location of a possible turnover.
         value = positional_value(target, goal)-current_value
         utility = safety*(10+value+bonus) - (1-safety)*own_danger - variation
+        if play.kind in ('pass', 'pass and go', 'through ball'):
+            # A pass gesture does not reliably rotate the carrier before release.
+            if not radar.heading or signed_heading(origin, target, radar.heading) < .70710678:
+                # Turn with a short movement, then plan again from live radar.
+                if allow_carry and pressure >= 12:
+                    length = dist(origin, target)
+                    step = tuple(a + (b-a)*min(7, length)/length for a, b in zip(origin, target))
+                    if in_play(step, 3) and lane_clearance(origin, step, opponents) >= 8:
+                        turns.append((utility-8, Play('turn', step, 'Face the intended passing lane before release')))
+                return
         candidates.append((utility, play))
 
     # Look for a timed runner at ball release, allowing for the hold in the through-ball gesture.
@@ -238,4 +251,5 @@ def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sam
         if own_depth <= 55 and pressure <= 16:
             target = (x+side*55, 13 if y < CENTER else PITCH_H-13)
             return Play('clear', target, 'Clear away from the center under pressure')
+    candidates.extend(turns)
     return max(candidates, key=lambda candidate: candidate[0])[1] if candidates else None
