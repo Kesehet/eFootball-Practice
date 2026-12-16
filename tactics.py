@@ -108,9 +108,31 @@ def match_hud_direction(frame):
     return None
 
 
+def is_halftime_menu(frame):
+    # The 45:00 summary follows the yellow halftime banner. It has a different
+    # button/card layout; the similar full-time menu lacks the four-digit clock.
+    card_points = frame[[450, 480, 730, 800], [600, 1680, 750, 800]]
+    if not np.all(card_points.min(axis=1) > 225):
+        return False
+    red, green, blue = frame[995, [1825, 1930, 2040]].T
+    if not np.all((red < 90) & (green > 90) & (blue > 210)):
+        return False
+    r, g, b = frame[48:95, 1080:1320].transpose(2, 0, 1)
+    parts = tuple(components((r > 175) & (g > 170) & (b < 85)))
+    digits = sorted(x for (_, _, w, h, area), (x, _) in parts
+                    if 9 <= w <= 22 and 21 <= h <= 35 and area >= 105)
+    dots = sorted((x, y) for (_, _, w, h, area), (x, y) in parts
+                  if 3 <= w <= 7 and 3 <= h <= 7 and area >= 8)
+    return (len(digits) == 4 and len(dots) == 2 and abs(dots[1][0]-dots[0][0]) <= 2
+            and 9 <= abs(dots[1][1]-dots[0][1]) <= 19
+            and digits[1]+8 < dots[0][0] < digits[2]-8)
+
+
 def match_interval(frame):
     if frame.shape[:2] != (HEIGHT, WIDTH):
         return None
+    if is_halftime_menu(frame):
+        return 'halftime-menu'
     r, g, b = frame[250, [960,1020,1280,1900,2150]].T
     if not np.all((r > 190) & (g > 190) & (b < 50)):
         return None

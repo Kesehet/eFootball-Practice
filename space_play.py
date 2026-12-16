@@ -73,7 +73,7 @@ def visually_aligned(origin, target, observation, tolerance=28):
 def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sample_seconds=0,
                       allow_feint=False, allow_carry=True, allow_run=True,
                       allow_through=True, failed=(), require_visual=False,
-                      visual: Orientation | None = None, allow_turn=True):
+                      visual: Orientation | None = None, allow_turn=True, allow_sprint=True):
     origin = radar.carrier
     if origin is None or not radar.controls_visible:
         return None
@@ -236,8 +236,8 @@ def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sam
                 continue
             if mid_clear < 7:
                 continue
-            dash = (not crowded and pressure >= 23 and len(opponents) >= 2 and mid_clear >= 17 and nearest(target, opponents) >= 19 and dx*side > .5
-                    and (radar.heading is None or heading >= .25))
+            dash = (allow_sprint and not crowded and pressure >= 23 and len(opponents) >= 2 and mid_clear >= 17 and nearest(target, opponents) >= 19 and dx*side > .5
+                    and radar.heading is not None and heading >= .40)
             reach = min((arrival(p,target) for p in defenders), default=2.5)
             safety = clip(.55 + .018*min(mid_clear, 20)+.13*min(reach-.55, .55), .36, .98)
             safety -= max(0, .25-heading)*(.12 if pressure < 22 else .05)
