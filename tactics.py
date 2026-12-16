@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 from math import atan2, cos, dist, hypot, pi
 
@@ -214,6 +215,18 @@ def read_radar(frame):
         if len(red_points) >= 5 and (len(pale_points) >= 5 or red_training):
             blue_points, gray_points = red_points, pale_points
 
+    if os.environ.get('EFOOTBALL_RADAR_PROFILE') == 'gold-mint':
+        # Explicit home-gold / away-mint preset. Never infer the user's side
+        # from ring colour, and don't fall back to mismatched team identities.
+        gold = (r > 145) & (g > 140) & (b >= 70) & (g-b > 15) & (abs(r-g) < 45)
+        mint = (r > 104) & (g > 130) & (b > 105) & (g-r > 5) & (g-b < 38) & (b-r > -8)
+        gray_points = pale_ring_centers(mint, pad)
+        blue_points = tuple(p for p in pale_ring_centers(gold, pad)
+                            if all(dist(p, q) > 7 for q in gray_points))
+        if not (5 <= len(blue_points) <= 11 and 5 <= len(gray_points) <= 11):
+            return Radar()
+        white_team = False
+
     selected = None
     ball = find_ball(yellow, pad)
     active_cursor = has_selection_cursor(frame)
@@ -273,6 +286,11 @@ def find_ball(yellow, pad):
         return scores[0][1]
     return None
 
+
+def pale_ring_centers(mask, pad):
+    return tuple((x-pad, y-pad) for (_, _, w, h, area), (x, y) in components(mask)
+                 if 6 <= w <= 15 and 6 <= h <= 15 and 15 <= area <= 145
+                 and 0 <= x-pad <= PITCH_W and 0 <= y-pad <= PITCH_H)
 
 def dot_centers(mask, patch, pad):
     points = []

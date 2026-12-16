@@ -113,3 +113,8 @@ To collect footage during your normal phone test, run a single offline Exhibitio
 to 5 FPS in the match's `frames` folder. Frame filenames and `play.log` share the same
 monotonic clock, so screenshots can be matched to turn and pass events. Recording is
 optional, has no effect on the visual mode switch, and doesn't upload footage.
+
+For the yellow-home / green-away radar palette (tested on Tampines Rovers vs.
+Hibernian), set `$env:EFOOTBALL_RADAR_PROFILE = 'gold-mint'` before running the
+offline controller. Use this preset only with that colour pairing and side assignment.
+Clear the setting for the original blue/red and light kit profiles.
