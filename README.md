@@ -77,3 +77,33 @@ Watch the first defender close the ball while a second player protects the space
 ## Setup on another PC
 
 Install Python 3.12 or newer with Tkinter and put `python.exe` on PATH. Install Android SDK Platform-Tools and add `adb.exe` to PATH, or install it in the default Android SDK folder. Run `python -m pip install -r requirements.txt` from this folder, then open the launcher.
+
+## Experimental visual passing (offline matches)
+
+With an appearance gallery configured, open-play passes require visual confirmation that
+the selected ball carrier faces the current radar target. The bot waits for two matching
+fresh frames, and after a turn it re-ranks receivers and lanes instead of blindly sending
+the originally planned pass. An ambiguous crop, missing marker or a selection jump yields
+UNKNOWN. Kickoffs, other restarts, and the manual move-practice UI are unchanged.
+
+This feature is **opt-in**. Without a configured gallery, the former radar-motion planner
+is unchanged. No trained gallery ships with the repository. Use screenshots of offline
+gameplay in the normal 2340×1080 capture space with the minimap visible, and keep a
+consistent camera, zoom and kit pairing. Label body facing by the fixed radar axes (E is
+screen-right on the radar, S is down), not by travel direction or the attacking goal.
+Choose screenshots where the direction is clear and include different animations for
+each of E, SE, S, SW, W, NW, N and NE. Put held-out screenshots from **different matches**
+in a separate directory using the same command.
+
+```powershell
+python capture_orientation.py screenshot.png E orientation-data/gallery
+python evaluate_orientation.py orientation-data/gallery orientation-data/held-out
+$env:EFOOTBALL_ORIENTATION_GALLERY = (Resolve-Path orientation-data/gallery).Path
+python app.py
+```
+
+For held-out UNKNOWN cases, place 97×118 marker-aligned crops directly in the held-out
+`UNKNOWN` folder. The evaluator reports direction accuracy, abstention coverage and
+crop-inference time. It does not report live capture latency, pass success, or Legend match
+performance. The thresholds and fixed crop are unvalidated on real matches; leave the
+feature off for unsupported views or until calibration results are acceptable.

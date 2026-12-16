@@ -35,7 +35,7 @@ class ExhibitionTests(unittest.TestCase):
             origin = pos(140, 77)
             for x, legal in [(175, True), (190, False), (194, False)]:
                 radar = Radar((pos(x, 77),), (pos(190, 22), pos(251, 80)),
-                              origin, True, origin, origin, 'own')
+                              origin, True, origin, origin, 'own', heading=(1 if right else -1, 0))
                 play = choose_space_play(radar, right, allow_carry=False, allow_run=False)
                 self.assertEqual(play is not None, legal)
 
@@ -81,7 +81,7 @@ class ExhibitionTests(unittest.TestCase):
             origin = pt(117, 78)
             opponents = (pt(129, 78), pt(190, 60), pt(250, 74))
             for outlets in [(), (pt(115, 108),)]:
-                state = Radar(outlets, opponents, origin, True, heading=(1 if right else -1, 0))
+                state = Radar(outlets, opponents, origin, True, heading=(0, 1) if outlets else (1 if right else -1, 0))
                 play = choose_space_play(state, right, allow_feint=True)
                 if outlets:
                     self.assertEqual(play.receiver, outlets[0])
@@ -113,7 +113,7 @@ class ExhibitionTests(unittest.TestCase):
                 origin, runner = pt(112, 77), pt(110, y)
                 defenders = (pt(188, 82), pt(210, 78), pt(252, 78))
                 def plan(old, rivals):
-                    state = Radar((runner,), rivals, origin, True)
+                    state = Radar((runner,), rivals, origin, True, heading=(0, 1 if y > 77 else -1))
                     previous = Radar((old,), rivals, origin, True)
                     return choose_space_play(state, right, previous=previous, sample_seconds=.30)
                 play = plan(pt(108, y), defenders)

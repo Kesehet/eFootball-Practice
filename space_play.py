@@ -2,6 +2,7 @@
 
 from math import cos, dist, radians, sin
 
+from orientation import Orientation
 from solo import choose_feint
 from space_model import GROUND_RELEASE, THROUGH_RELEASE, arrival, estimate_motion, pass_window
 from tactics import PITCH_H, PITCH_W, Play, lane_clearance, nearest
@@ -61,9 +62,18 @@ def alternate_receiver(origin, target, receiver, teammates):
     return False
 
 
+PASS_KINDS = frozenset(('pass', 'pass and go', 'through ball'))
+
+
+def visually_aligned(origin, target, observation, tolerance=28):
+    return (observation is not None and observation.visually_confirmed
+            and signed_heading(origin, target, observation.vector) >= cos(radians(tolerance)))
+
+
 def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sample_seconds=0,
                       allow_feint=False, allow_carry=True, allow_run=True,
-                      allow_through=True, failed=()):
+                      allow_through=True, failed=(), require_visual=False,
+                      visual: Orientation | None = None, allow_turn=True):
     origin = radar.carrier
     if origin is None or not radar.controls_visible:
         return None
@@ -93,15 +103,18 @@ def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sam
         # Score retained territory, resulting threat and the location of a possible turnover.
         value = positional_value(target, goal)-current_value
         utility = safety*(10+value+bonus) - (1-safety)*own_danger - variation
-        if play.kind in ('pass', 'pass and go', 'through ball'):
-            # A pass gesture does not reliably rotate the carrier before release.
-            if not radar.heading or signed_heading(origin, target, radar.heading) < .70710678:
-                # Turn with a short movement, then plan again from live radar.
-                if allow_carry and pressure >= 12:
+        if play.kind in PASS_KINDS:
+            # Legacy mode preserves motion-based play. Strict mode never uses it as visual evidence.
+            aligned = (visually_aligned(origin, target, visual) if require_visual else
+                       signed_heading(origin, target, radar.heading) >= .70710678)
+            if not aligned:
+                if allow_turn and allow_carry and pressure >= 12:
                     length = dist(origin, target)
                     step = tuple(a + (b-a)*min(7, length)/length for a, b in zip(origin, target))
                     if in_play(step, 3) and lane_clearance(origin, step, opponents) >= 8:
-                        turns.append((utility-8, Play('turn', step, 'Face the intended passing lane before release')))
+                        repeat = any(kind == 'turn' and dist(point, step) < 7 for kind, point in failed)
+                        if not repeat:
+                            turns.append((utility-8, Play('turn', step, 'Face the intended passing lane before release')))
                 return
         candidates.append((utility, play))
 
