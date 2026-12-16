@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from phone import Drill, progress_toward
-from tactics import Play, Radar
+from tactics import Play, Radar, kickoff_outlet
 
 
 class RecoveryTests(unittest.TestCase):
@@ -62,6 +62,66 @@ class RecoveryTests(unittest.TestCase):
         # A guard delays attacking in the box, but does not block it forever.
         self.assertEqual(commands, ['pass'])
         self.assertGreater(len(flags), 10)
+
+    def test_kickoff_uses_less_exposed_outlet_and_rotates_on_failure(self):
+        origin = (132, 78)
+        close, upper, lower = (124, 99), (110, 53), (110, 102)
+        radar = Radar((close, upper, lower), ((149, 89), (150, 115), (161, 75)), origin)
+        choice = kickoff_outlet(radar, True)
+        self.assertIn(choice, (upper, lower))
+        self.assertNotEqual(kickoff_outlet(radar, True, avoid=(choice,)), choice)
+
+    def test_does_not_press_during_unresolved_kickoff_pass(self):
+        stop = threading.Event()
+        frame = np.zeros((4, 4, 3), np.uint8)
+        origin = (132, 77)
+        teammates = ((123, 98), (110, 55), (110, 102), (95, 97), (86, 113),
+                     (86, 44), (55, 68), (55, 85), (10, 77))
+        opponents = tuple((264-x, y) for x,y in teammates)
+        opening = Radar(teammates, opponents, origin, True, origin, origin, 'own')
+        commands = []
+        sent = None
+        receiver = None
+
+        class Feed:
+            error = None
+            fallback_until = 0
+            start_touch = Mock()
+
+            @property
+            def latest(self):
+                return time.monotonic(), frame
+
+            def gesture(self, play, carrier, **kwargs):
+                nonlocal sent, receiver
+                commands.append(play.kind)
+                if play.kind == 'kickoff':
+                    sent, receiver = time.monotonic(), play.target
+
+        def radar(_):
+            if sent is None:
+                return opening
+            if time.monotonic()-sent < .86:
+                return Radar(teammates, opponents, None, True, (127, 82), (129, 77), 'loose')
+            return Radar(tuple(p for p in teammates if p != receiver), opponents, receiver, True,
+                         receiver, receiver, 'own')
+
+        def logger(message):
+            if 'Intended receiver confirmed for kickoff' in message:
+                stop.set()
+
+        guard = threading.Timer(2.0, stop.set)
+        guard.start()
+        try:
+            with patch('phone.read_radar', side_effect=radar), patch('phone.read_set_piece', return_value=None), patch(
+                    'phone.choose_space_play', return_value=None), patch(
+                    'phone.choose_defense', return_value=Play('press', (127, 82), 'Loose')):
+                stats = Drill(Feed(), True, logger, stop, Mock(), allow_feint=False)
+                stats.run()
+        finally:
+            guard.cancel()
+        self.assertEqual(commands, ['kickoff'])
+        self.assertEqual(stats.stats.restarts, 1)
 
     def test_failed_turn_is_not_resubmitted_before_replanning(self):
         def planner(radar, **kwargs):

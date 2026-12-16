@@ -73,6 +73,21 @@ def kickoff_shape(radar, attack_right):
     return own >= len(radar.teammates)-1 and other >= len(radar.opponents)-1
 
 
+def kickoff_outlet(radar, attack_right, avoid=()):
+    origin = radar.carrier
+    if origin is None:
+        return None
+    side = 1 if attack_right else -1
+    options = [p for p in radar.teammates if 8 <= dist(origin, p) <= 48 and (p[0]-origin[0])*side <= -3]
+    if not options:
+        options = [p for p in radar.teammates if 6 <= dist(origin, p) <= 50]
+    alternatives = [p for p in options if all(dist(p, q) > 9 for q in avoid)]
+    if alternatives:
+        options = alternatives
+    return max(options, key=lambda p: min(lane_clearance(origin, p, radar.opponents), 40)
+               + .45*min(nearest(p, radar.opponents), 45)-.37*dist(origin, p), default=None)
+
+
 def match_scoreboard_visible(frame):
     if frame.shape[:2] != (HEIGHT, WIDTH):
         return False

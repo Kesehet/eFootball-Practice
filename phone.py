@@ -19,7 +19,7 @@ from solo import choose_solo_play
 from space_model import GROUND_RELEASE, THROUGH_RELEASE
 from space_play import PASS_KINDS, choose_space_play, visually_aligned
 from tactics import (PITCH_H, PITCH_W, Play, Reception, ball_visible_at_feet, choose_defense,
-                     estimate_heading, infer_kickoff_direction, kickoff_shape,
+                     estimate_heading, infer_kickoff_direction, kickoff_outlet, kickoff_shape,
                      match_hud_direction, match_interval, match_scoreboard_visible, read_radar,
                      read_set_piece, replay_banner, selection_cursors, throw_in)
 
@@ -669,9 +669,9 @@ class Drill:
                         stalled_route or now-kickoff_attempt_time < 3):
                     if now-kickoff_attempt_time < 2:
                         continue
-                    outlet = min(radar.teammates, key=lambda point: abs(point[0]-carrier[0]+11*sign)
-                                 + .7*abs(point[1]-carrier[1]-17))
-                    play = Play('kickoff', outlet, 'Take the required center restart, then resume solo dribbling')
+                    outlet = kickoff_outlet(radar, self.attack_right,
+                                            tuple(target for at, kind, target in failed if kind == 'kickoff' and now-at < 12))
+                    play = Play('kickoff', outlet, 'Take the required center restart, then resume solo dribbling') if outlet else None
                 else:
                     play = choose_solo_play(radar, self.attack_right, ball_at_feet=ball_visible_at_feet(frame),
                                             previous=earlier_radar, avoid=stalled_route,
@@ -683,8 +683,9 @@ class Drill:
                 if kickoff_shape(radar, self.attack_right):
                     if now-kickoff_attempt_time < 2:
                         continue
-                    outlet = min(radar.teammates, key=lambda point: abs(point[0]-carrier[0]+11*sign)+.7*abs(point[1]-carrier[1]-17))
-                    play = Play('kickoff', outlet, 'Restart from the center through a short outlet')
+                    outlet = kickoff_outlet(radar, self.attack_right,
+                                            tuple(target for at, kind, target in failed if kind == 'kickoff' and now-at < 12))
+                    play = Play('kickoff', outlet, 'Restart through a protected backward outlet') if outlet else None
                 else:
                     touch_ready = now >= self.phone.fallback_until
                     can_feint = (touch_ready and self.allow_feint and now-last_solo_feint > 2.2 and radar.heading
@@ -765,7 +766,7 @@ class Drill:
                         pending.flight |= ahead_of_runner and dist(radar.ball, play.target) <= 24
                     result = pending.reception.observe(radar) if pending.reception and since >= .12 else None
                     attempt_failed = False
-                    verify_after = .5 if play.kind == 'turn' else 2.5
+                    verify_after = .5 if play.kind == 'turn' else 1.85 if play.kind == 'kickoff' else 2.5
                     if play.arrival_seconds is not None:
                         release = THROUGH_RELEASE if play.kind == 'through ball' else GROUND_RELEASE
                         verify_after = max(1.15, min(3.4, play.arrival_seconds-release+.65))
@@ -810,7 +811,7 @@ class Drill:
                         self.log('Our team kept the ball after the skill input.')
                     elif result == 'target':
                         self.stats.passes += 1
-                        if play.kind == 'throw-in':
+                        if play.kind in ('throw-in', 'kickoff'):
                             self.stats.restarts += 1
                         recent.append(pending.origin)
                         if play.kind == 'through ball' and pending.flight:
@@ -823,7 +824,10 @@ class Drill:
                     elif result == 'other':
                         recent.append(play.receiver or play.target)
                         self.log(f'{play.kind.title()} reached a different teammate.')
-                        attempt_failed = True
+                        if play.kind == 'kickoff':
+                            self.stats.restarts += 1
+                        else:
+                            attempt_failed = True
                     elif since > verify_after:
                         if play.kind in ('carry', 'sprint'):
                             last_carry_fail = now
@@ -867,9 +871,7 @@ class Drill:
             if play.kind == 'kickoff':
                 kickoff_attempt_time = sent
                 stalled_route = None
-                self.stats.restarts += 1
                 next_input = sent+.5
-                continue
             if play.kind == 'feint':
                 last_feint = sent
             if play.kind == 'switch':
@@ -879,10 +881,11 @@ class Drill:
                 last_throw = sent
             if play.kind == 'pass and go':
                 last_run = sent
-            next_input = sent+.08
+            if play.kind != 'kickoff':
+                next_input = sent+.08
             lead = play.target if play.kind == 'through ball' else None
             pending = PendingPlay(play, origin, sent, Reception(origin, play.receiver or play.target, lead)
-                                  if play.kind in ('pass', 'through ball', 'pass and go', 'throw-in') else None)
+                                  if play.kind in ('pass', 'through ball', 'pass and go', 'throw-in', 'kickoff') else None)
         return f'Stopped. {self.stats.summary()}.'
 
     def finish_shot(self, pending):
