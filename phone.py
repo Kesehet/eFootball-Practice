@@ -361,6 +361,17 @@ def progress_toward(origin, target, current):
     return ((current[0]-origin[0])*dx + (current[1]-origin[1])*dy)/length
 
 
+def kickoff_in_flight(origin, target, radar):
+    if radar.phase != 'loose' or radar.ball is None or radar.selected is None:
+        return False
+    distance = dist(origin, target)
+    forward = progress_toward(origin, target, radar.ball)
+    cross_track = abs((radar.ball[0]-origin[0])*(target[1]-origin[1])
+                      - (radar.ball[1]-origin[1])*(target[0]-origin[0])) / max(distance, 1e-6)
+    return (3 <= forward <= distance+5 and cross_track <= 8
+            and dist(radar.selected, target) <= 14)
+
+
 @dataclass
 class PendingPlay:
     play: Play
@@ -767,6 +778,11 @@ class Drill:
                     result = pending.reception.observe(radar) if pending.reception and since >= .12 else None
                     attempt_failed = False
                     verify_after = .5 if play.kind == 'turn' else 1.85 if play.kind == 'kickoff' else 2.5
+                    if (play.kind == 'kickoff' and pending.reception
+                            and kickoff_in_flight(pending.origin, pending.reception.target, radar)):
+                        # Real Touch & Flick passes can remain in transit after
+                        # the short no-release timeout. Only extend on evidence.
+                        verify_after = min(4.4, 1.0 + dist(pending.origin, play.target)/13)
                     if play.arrival_seconds is not None:
                         release = THROUGH_RELEASE if play.kind == 'through ball' else GROUND_RELEASE
                         verify_after = max(1.15, min(3.4, play.arrival_seconds-release+.65))

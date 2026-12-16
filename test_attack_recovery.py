@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from phone import Drill, progress_toward
+from phone import Drill, kickoff_in_flight, progress_toward
 from tactics import Play, Radar, kickoff_outlet
 
 
@@ -70,6 +70,14 @@ class RecoveryTests(unittest.TestCase):
         choice = kickoff_outlet(radar, True)
         self.assertIn(choice, (upper, lower))
         self.assertNotEqual(kickoff_outlet(radar, True, avoid=(choice,)), choice)
+
+    def test_only_extends_kickoff_timeout_for_ball_on_the_right_path(self):
+        origin, target, moving_ball = (132, 77), (179, 91), (148, 82)
+        phase = lambda ball, selected, state: Radar(ball=ball, selected=selected, phase=state)
+        self.assertTrue(kickoff_in_flight(origin, target, phase(moving_ball, (177, 92), 'loose')))
+        self.assertFalse(kickoff_in_flight(origin, target, phase((114, 69), target, 'loose')))
+        self.assertFalse(kickoff_in_flight(origin, target, phase(moving_ball, (147, 82), 'loose')))
+        self.assertFalse(kickoff_in_flight(origin, target, phase(moving_ball, target, 'opponent')))
 
     def test_does_not_press_during_unresolved_kickoff_pass(self):
         stop = threading.Event()
