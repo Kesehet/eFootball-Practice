@@ -99,6 +99,24 @@ def match_scoreboard_visible(frame):
     return False
 
 
+def defending_corner(frame, radar, attack_right=True):
+    """Distinguish an opponent's corner setup from a loose ball in the corner."""
+    if (radar.phase not in ('loose', 'opponent') or radar.ball is None
+            or frame.shape[:2] != (HEIGHT, WIDTH)):
+        return False
+    x, y = radar.ball
+    own_depth = x if attack_right else PITCH_W-x
+    if not (-2 <= own_depth <= 8 and -2 <= min(y, PITCH_H-y) <= 7):
+        return False
+    if not match_scoreboard_visible(frame):
+        return False
+    # The compact white Set Piece Strategies card uses these upper/lower
+    # strips; requiring both edges avoids treating a white kit as the card.
+    white = np.all(frame[150:296:3, 1810:2230:5] > 232, axis=2)
+    return (white[10:15, 7:75].mean() > .95 and white[34:39, 7:75].mean() > .95
+            and white[:4].mean() < .20 and white[-4:].mean() < .20)
+
+
 def match_hud_direction(frame):
     if not match_scoreboard_visible(frame):
         return None
