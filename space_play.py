@@ -62,7 +62,7 @@ def alternate_receiver(origin, target, receiver, teammates):
     return False
 
 
-PASS_KINDS = frozenset(('pass', 'pass and go', 'through ball'))
+PASS_KINDS = frozenset(('pass', 'pass and go', 'through ball', 'lofted pass'))
 
 
 def visually_aligned(origin, target, observation, tolerance=28):
@@ -73,7 +73,7 @@ def visually_aligned(origin, target, observation, tolerance=28):
 def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sample_seconds=0,
                       allow_feint=False, allow_carry=True, allow_run=True,
                       allow_through=True, failed=(), require_visual=False,
-                      visual: Orientation | None = None, allow_turn=True, allow_sprint=True):
+                      visual: Orientation | None = None, allow_turn=True, allow_sprint=True, allow_loft=False):
     origin = radar.carrier
     if origin is None or not radar.controls_visible:
         return None
@@ -163,6 +163,18 @@ def choose_space_play(radar, attack_right=True, recent=(), *, previous=None, sam
                         and lane_clearance(aim, run, opponents) >= 8):
                     offer(Play('pass and go', aim, 'Pass and run into a free return lane', runner.point,
                                run_to=run, arrival_seconds=timely.ball_time), safety-.04, bonus+6)
+
+        if (allow_loft and onside and own_depth < 130 and len(defenders) >= 2
+                and 43 <= length <= 91 and progress >= 29 and pressure >= 12
+                and not blocked_aim and timely.lane_margin < -.12):
+            flight = .44 + .012*length
+            landing = projected(runner, min(flight*.63, .84))
+            arrival_gap = min(arrival(d, landing) for d in defenders)-arrival(runner, landing)
+            if (in_play(landing, 6) and nearest(landing, closing) >= 17
+                    and arrival_gap >= max(.6, flight-.38)):
+                safety = clip(.65+.09*arrival_gap-.0015*max(0, length-60), .60, .83)
+                offer(Play('lofted pass', landing, 'Lift over the press to an open outlet',
+                           runner.point, arrival_seconds=flight), safety, 14)
 
         vx, _ = runner.velocity
         at_release = projected(runner, THROUGH_RELEASE)
