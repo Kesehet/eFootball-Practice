@@ -397,7 +397,7 @@ class MatchStats:
 
 class Drill:
     def __init__(self, phone, attack_right, log, stop, update, allow_feint=True, on_side=None, solo=False, on_interval=None,
-                 orientation_gallery=None):
+                 orientation_gallery=None, on_trace=None):
         self.phone = phone
         self.attack_right = attack_right
         self.log = log
@@ -407,6 +407,7 @@ class Drill:
         self.allow_feint = allow_feint
         self.on_side = on_side
         self.on_interval = on_interval
+        self.on_trace = on_trace
         self.solo = solo
         gallery_path = os.environ.get('EFOOTBALL_ORIENTATION_GALLERY')
         self.orientation_gallery = (orientation_gallery if orientation_gallery is not None else
@@ -489,6 +490,8 @@ class Drill:
                     # Reject buffered frames captured before the gesture finished.
                     visual_after = time.monotonic()
             radar = read_radar(frame)
+            if self.on_trace is not None:
+                self.on_trace('state', previous_stamp, radar, pending.play if pending else None)
             interval = match_interval(frame) if not radar.controls_visible else None
             visual = None
             if self.orientation_gallery is not None:
@@ -878,6 +881,11 @@ class Drill:
             self.log(f'{play.kind.title()} toward ({play.target[0]:.0f}, {play.target[1]:.0f}). {play.reason}.')
             gesture_future = touches.submit(self.phone.gesture, play, origin, hunt_ball=self.solo)
             sent = time.monotonic()
+            if self.on_trace is not None:
+                self.on_trace('dispatch', previous_stamp, radar, play,
+                              sent_stamp=round(sent, 6), origin=origin,
+                              target=play.target, receiver=play.receiver,
+                              attack_right=self.attack_right)
             if play.kind == 'turn':
                 last_attack_turn = sent
                 if self.orientation_gallery is not None:
