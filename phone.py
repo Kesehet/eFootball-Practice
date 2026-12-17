@@ -19,6 +19,7 @@ from solo import choose_solo_play
 from space_model import GROUND_RELEASE, THROUGH_RELEASE
 from space_play import PASS_KINDS, choose_space_play, visually_aligned
 from tactics import (PITCH_H, PITCH_W, Play, Reception, ball_visible_at_feet, choose_defense,
+                     defending_corner,
                      estimate_heading, infer_kickoff_direction, kickoff_outlet, kickoff_shape,
                      match_hud_direction, match_interval, match_scoreboard_visible, read_radar,
                      read_set_piece, replay_banner, selection_cursors, throw_in)
@@ -611,7 +612,8 @@ class Drill:
                     waiting = True
                     self.log('Restart view still active. Waiting for the game to change state.')
                 continue
-            if piece or phase == 'restart' or not radar.controls_visible:
+            if (piece or phase == 'restart' or not radar.controls_visible
+                    or defending_corner(frame, radar, self.attack_right)):
                 normal_frames = 0
                 possession_since = None
                 orientation_track.reset()
