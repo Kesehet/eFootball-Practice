@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from phone import Phone, Drill
-from space_play import choose_space_play
+from space_play import choose_space_play, protected_touch
 from tactics import choose_defense, HEIGHT, WIDTH, RADAR_X, RADAR_Y, Play, Radar, read_radar
 
 
@@ -124,6 +124,48 @@ class ExhibitionTests(unittest.TestCase):
                 blocked = (*defenders, pt(118, (77+y)/2))
                 self.assertNotEqual(plan(pt(108, y), blocked).kind, 'through ball')
 
+    def test_possession_first_prefers_a_safe_short_outlet_to_a_forced_turn(self):
+        origin, outlet = (117, 78), (111, 101)
+        rivals = ((134, 78), (190, 60), (250, 74))
+        state = Radar((outlet,), rivals, origin, True)
+        self.assertEqual(choose_space_play(state).kind, 'turn')
+        self.assertEqual(choose_space_play(state, possession_first=True).receiver, outlet)
+        self.assertNotEqual(choose_space_play(state, possession_first=True,
+                                               require_visual=True).kind, 'pass')
+
+    def test_progressive_outlet_requires_a_safe_second_action(self):
+        for side in (1, -1):
+            def point(x, y):
+                return (x if side == 1 else 264-x, y)
+            origin, forward, recycle = point(84, 78), point(96, 64), point(89, 65)
+            rivals = tuple(point(*p) for p in ((126, 84), (140, 47), (210, 116), (245, 80)))
+            def plan(defenders, progressive):
+                return choose_space_play(Radar((recycle, forward), defenders, origin, True),
+                                         side == 1, possession_first=True, progressive_outlets=progressive)
+            self.assertEqual(plan(rivals, False).receiver, recycle)
+            self.assertEqual(plan(rivals, True).receiver, forward)
+            self.assertEqual(plan(rivals + (point(111, 64),), True).receiver, recycle)
+
+    def test_possession_dribble_opens_a_gap_rather_than_approaching_pressure(self):
+        origin, defender = (117, 78), (132, 78)
+        state = Radar((), (defender,), origin, True, heading=(1, 0))
+        play = choose_space_play(state, possession_first=True)
+        self.assertEqual(play.kind, 'solo carry')
+        self.assertGreaterEqual(dist(play.target, defender), dist(origin, defender)+2)
+
+    def test_possession_first_rejects_a_contested_through_ball_not_a_clear_runner(self):
+        origin, runner, old = (112, 77), (110, 12), (108, 12)
+        rivals = ((188, 82), (210, 78), (252, 78))
+        def plan(defenders, keep):
+            state = Radar((runner,), defenders, origin, True, heading=(0, -1))
+            previous = Radar((old,), defenders, origin, True)
+            return choose_space_play(state, previous=previous, sample_seconds=.30,
+                                     possession_first=keep)
+        self.assertEqual(plan(rivals, True).kind, 'through ball')
+        contested = (*rivals, (158, 16))
+        self.assertEqual(plan(contested, False).kind, 'through ball')
+        self.assertNotEqual(plan(contested, True).kind, 'through ball')
+
     def test_wait_for_a_central_finish_inside_the_box(self):
         for right in (True, False):
             def pt(x, y):
@@ -136,6 +178,42 @@ class ExhibitionTests(unittest.TestCase):
                 self.assertEqual(play.kind == 'shoot', shoot)
             blocked = Radar((pt(215, 52),), (keeper, pt(242, 77)), pt(234, 77), True)
             self.assertNotEqual(choose_space_play(blocked, right).kind, 'shoot')
+
+    def test_sharp_touch_uses_space_beside_first_defender_both_ways(self):
+        for side in (1, -1):
+            def point(x, y):
+                return (x if side == 1 else 264-x, y)
+            origin = point(135, 77)
+            rivals = tuple(point(*p) for p in ((149, 73), (205, 35), (215, 120), (229, 78), (252, 78)))
+            def plan(defenders, enabled, facing=(side, 0)):
+                return choose_space_play(Radar((), defenders, origin, True, heading=facing),
+                                         side == 1, possession_first=True, allow_sharp=enabled)
+            burst = plan(rivals, True)
+            self.assertEqual(burst.kind, 'solo sharp touch')
+            self.assertGreater((burst.target[0]-origin[0])*side, 15)
+            self.assertNotEqual(plan(rivals, False).kind, 'solo sharp touch')
+            self.assertNotEqual(plan(rivals, True, (-side, 0)).kind, 'solo sharp touch')
+            blocked = rivals + (point(148, 91), point(149, 60))
+            self.assertNotEqual(plan(blocked, True).kind, 'solo sharp touch')
+
+    def test_sharp_touch_uses_the_two_touch_backend(self):
+        phone = Mock()
+        Phone.gesture(phone, Play('solo sharp touch', (160, 77), 'open lane'), (135, 77))
+        phone.send_touch.assert_called_once_with('sharp_touch', 470, 690, 680, 690, 82, 36)
+
+    def test_protected_first_touch_cuts_away_from_press_but_looks_forward_when_safe(self):
+        origin, intent = (140, 78), (160, 78)
+        extras = ((193, 42), (200, 116), (223, 60), (250, 76))
+        front = (154, 78)
+        away = protected_touch(origin, (front, *extras), intent)
+        self.assertLess(away[0], origin[0])
+        self.assertGreaterEqual(dist(away, front), dist(origin, front)+2)
+        behind = (126, 78)
+        forward = protected_touch(origin, (behind, *extras), intent)
+        self.assertGreater(forward[0], origin[0])
+        phone = Mock()
+        Phone.gesture(phone, Play('first touch', forward, 'space'), origin)
+        self.assertEqual(phone.send_touch.call_args.args[0:3], ('move', 470, 690))
 
     def test_ground_pass_uses_persistent_connection(self):
         phone = Mock()

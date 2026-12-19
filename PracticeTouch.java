@@ -10,6 +10,63 @@ import java.lang.reflect.Method;
 public final class PracticeTouch {
     private final Object input;
     private final Method inject;
+    private static final int STEER_LEASE_MS = 225;
+    private boolean steering;
+    private long steerDown, steerDeadline;
+    private int steerX, steerY;
+    private boolean rightHeld;
+    private long rightDeadline;
+    private static final int FEINT_X = 1852, FEINT_Y = 750;
+    private static final int FEINT_HOLD_MS = 800, FEINT_STEER_LEASE_MS = 290;
+
+    private void releaseRight() throws Exception {
+        if (!rightHeld) return;
+        rightHeld = false;
+        touch(steerDown, MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+              steerX, steerY, true, FEINT_X, FEINT_Y);
+    }
+
+    private void releaseSteer() throws Exception {
+        if (!steering) return;
+        try {
+            releaseRight();
+        } finally {
+            steering = false;
+            touch(steerDown, MotionEvent.ACTION_UP, steerX, steerY, false);
+        }
+    }
+
+    private void expireSteer() throws Exception {
+        long now = SystemClock.uptimeMillis();
+        if (steering && now >= steerDeadline) releaseSteer();
+        else if (rightHeld && now >= rightDeadline) releaseRight();
+    }
+
+    private void steer(int x, int y, boolean press) throws Exception {
+        expireSteer();
+        if (!steering) {
+            steerDown = SystemClock.uptimeMillis();
+            steerX = 470;
+            steerY = 690;
+            touch(steerDown, MotionEvent.ACTION_DOWN, steerX, steerY, false);
+            steering = true;
+        }
+        try {
+            if (press && !rightHeld) {
+                touch(steerDown, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                      steerX, steerY, true, FEINT_X, FEINT_Y);
+                rightHeld = true;
+                rightDeadline = SystemClock.uptimeMillis() + FEINT_HOLD_MS;
+            }
+            touch(steerDown, MotionEvent.ACTION_MOVE, x, y, rightHeld, FEINT_X, FEINT_Y);
+            steerX = x;
+            steerY = y;
+            steerDeadline = SystemClock.uptimeMillis() + (rightHeld ? FEINT_STEER_LEASE_MS : STEER_LEASE_MS);
+        } catch (Exception failure) {
+            releaseSteer();
+            throw failure;
+        }
+    }
 
     private PracticeTouch() throws Exception {
         Class<?> type;
@@ -109,8 +166,13 @@ public final class PracticeTouch {
     }
 
     private void execute(String line) throws Exception {
-        if (line.equals("ping")) return;
         String[] args = line.split(" ");
+        if (args.length == 3 && (args[0].equals("steer") || args[0].equals("steer_press"))) {
+            steer(Integer.parseInt(args[1]), Integer.parseInt(args[2]), args[0].equals("steer_press"));
+            return;
+        }
+        releaseSteer();  // Every other gesture owns its own touch sequence.
+        if (line.equals("ping")) return;
         if ((args[0].equals("curve") || args[0].equals("feint_bend")) && args.length == 9) {
             if (args[0].equals("feint_bend")) {
                 stroke(1760, 762, 1760, 762, 0, 27, false);
@@ -220,15 +282,27 @@ public final class PracticeTouch {
     public static void main(String[] args) throws Exception {
         PracticeTouch touch = new PracticeTouch();
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
-        String line;
-        while ((line = reader.readLine()) != null) {
-            try {
-                touch.execute(line.trim());
-                System.out.println("OK");
-            } catch (Exception failure) {
-                System.out.println("ERROR " + failure.toString());
+        try {
+            while (true) {
+                if (touch.steering) {
+                    touch.expireSteer();
+                    if (touch.steering && !reader.ready()) {
+                        SystemClock.sleep(8);
+                        continue;
+                    }
+                }
+                String line = reader.readLine();
+                if (line == null) break;
+                try {
+                    touch.execute(line.trim());
+                    System.out.println("OK");
+                } catch (Exception failure) {
+                    System.out.println("ERROR " + failure.toString());
+                }
+                System.out.flush();
             }
-            System.out.flush();
+        } finally {
+            touch.releaseSteer();
         }
     }
 }

@@ -37,6 +37,21 @@ class Orientation:
         return "appearance gallery" if self.visually_confirmed else "unknown"
 
 
+def facing_cursors(frame):
+    """Find the selected player arrow, not cyan pitch-side LED shapes."""
+    r, g, b = frame[145:861, 100:2240].transpose(2, 0, 1)
+    mask = (r < 45) & (g > 206) & (b > 221)
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    for i, ((x, y, w, h, area), (cx, cy)) in enumerate(zip(stats[1:], centers[1:]), 1):
+        if not (13 <= w <= 32 and 12 <= h <= 31 and .37 <= area/(w*h) <= .76):
+            continue
+        rows = (labels[y:y+h, x:x+w] == i).sum(axis=1)/w
+        k = h//3
+        top, middle, tip = rows[:k].mean(), rows[k:-k].mean(), rows[-k:].mean()
+        if top >= .68 and .36 <= middle <= .78 and .12 <= tip <= .44 and top-middle >= .10 and middle-tip >= .12:
+            yield round(cx+100), round(cy+145)
+
+
 def selected_crop(frame, cursors):
     points = tuple(cursors)
     if len(points) != 1 or frame.ndim != 3 or frame.shape[2] != 3:

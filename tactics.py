@@ -62,6 +62,20 @@ def read_set_piece(frame, attack_right=True):
     return None
 
 
+def goal_kick_outlet(origin, radar, attack_right):
+    if min(len(radar.teammates),len(radar.opponents)) < 5:
+        return None
+    side=1 if attack_right else -1
+    options=[p for p in radar.teammates if 9 <= dist(origin,p) <= 58
+             and (p[0]-origin[0])*side >= -1 and nearest(p,radar.opponents) >= 13
+             and lane_clearance(origin,p,radar.opponents) >= 10]
+    return max(options, key=lambda p:min(nearest(p,radar.opponents),35)-.28*dist(origin,p), default=None)
+
+
+def read_goal_kick_wide(frame):
+    return read_radar(frame,read_restart=True)
+
+
 def kickoff_shape(radar, attack_right):
     if radar.ball is None or len(radar.opponents) < 8 or len(radar.teammates) < 8:
         return False
@@ -243,7 +257,7 @@ def throw_in(radar, previous, seconds):
     return None
 
 
-def read_radar(frame):
+def read_radar(frame, *, read_restart=False):
     height, width = frame.shape[:2]
     if abs(width / height - WIDTH / HEIGHT) > 0.035:
         return Radar()
@@ -257,7 +271,7 @@ def read_radar(frame):
     r, g, b = field.transpose(2, 0, 1)
     if tile < 135 or bars > tile - 30 or np.mean((g > r + 13) & (g > b + 22)) < .43:
         return Radar()
-    if frame[185:205, 1840:1900].mean() > 239 and frame[333:352, 1840:1900].mean() > 239:
+    if not read_restart and frame[185:205, 1840:1900].mean() > 239 and frame[333:352, 1840:1900].mean() > 239:
         return Radar(phase='restart')
 
     pad = 5
@@ -291,6 +305,17 @@ def read_radar(frame):
         if len(red_points) >= 5 and (len(pale_points) >= 5 or red_training):
             blue_points, gray_points = red_points, pale_points
 
+    if os.environ.get('EFOOTBALL_RADAR_PROFILE') in ('red-dark', 'red-neutral'):
+        # Event fixture Manchester red with a charcoal/blue Nottingham kit.
+        if os.environ.get('EFOOTBALL_RADAR_PROFILE') == 'red-neutral':
+            charcoal=(r>=35)&(r<98)&(g<108)&(abs(r-g)<15)&(abs(b-r)<20)
+        else:
+            charcoal=(r<114)&(g<123)&(b>g-10)&(b>=r+3)
+        blue_points=dot_centers((r>=106)&(r<=238)&(r>g+33)&(r>b+28),patch,pad)
+        gray_points=tuple(q for q in dot_centers(charcoal,patch,pad)
+                          if not any(dist(q,other)<7 for other in blue_points))
+        if not (5<=len(blue_points)<=11 and 5<=len(gray_points)<=11):
+            return Radar()
     if os.environ.get('EFOOTBALL_RADAR_PROFILE') == 'gold-mint':
         # Explicit home-gold / away-mint preset. Never infer the user's side
         # from ring colour, and don't fall back to mismatched team identities.
@@ -395,8 +420,8 @@ def selection_cursors(frame):
             yield round(x+100), round(y+145)
 
 
-def ball_visible_at_feet(frame):
-    for x, y in selection_cursors(frame):
+def ball_visible_at_feet(frame, *, cursors=None):
+    for x, y in (selection_cursors(frame) if cursors is None else cursors):
         patch = frame[y+45:y+130, x-48:x+49]
         r, g, b = patch.astype(np.int16).transpose(2, 0, 1)
         if np.mean((g > r+13) & (g > b+18)) < .45:
@@ -447,8 +472,50 @@ def defensive_lane_point(ball, target, defender, *, start=7, end=6):
     return (ball[0]+dx*along, ball[1]+dy*along)
 
 
+def center_back_mark(radar, attack_right=True):
+    """Conservative positional fallback when a central back pair is readable."""
+    if (radar.selected is None or radar.ball is None or len(radar.teammates)<7
+            or len(radar.opponents)<5 or radar.phase not in ('loose','opponent')):
+        return False,None
+    side=1 if attack_right else -1
+    gx=0 if attack_right else PITCH_W
+    half=PITCH_H/2
+    def depth(p):
+        return (p[0]-gx)*side
+    # The selected marker sometimes replaces its own teammate dot.
+    mates=[p for p in radar.teammates if dist(p,radar.selected)>5]+[radar.selected]
+    central=[p for p in mates if 12<=depth(p)<=116 and abs(p[1]-half)<=31]
+    central.sort(key=depth)
+    if len(central)<2:
+        return False,None
+    pair=central[:2]
+    if (abs(depth(pair[0])-depth(pair[1]))>19 or abs(pair[0][1]-pair[1][1])<9
+            or radar.selected not in pair):
+        return False,None
+    rivals=[p for p in radar.opponents if 2<=depth(p)<=min(106,depth(radar.ball)+13)
+            and abs(p[1]-half)<=46]
+    if not rivals:
+        return True,None
+    mates=pair
+    if len(rivals)==1:
+        if min(mates,key=lambda p:dist(p,rivals[0]))!=radar.selected:
+            return True,None
+        mark=rivals[0]
+    else:
+        # Assign two distinct runners rather than sending both backs to the closest one.
+        assignment=min(((a,b) for a in rivals for b in rivals if a!=b),
+                       key=lambda v:dist(mates[0],v[0])+dist(mates[1],v[1]))
+        mark=assignment[mates.index(radar.selected)]
+    dx=min(depth(radar.selected),max(5,depth(mark)-5))
+    y=mark[1]
+    mark_side=(gx+side*dx,y)
+    if dist(radar.selected,mark_side)<4:
+        return True,None
+    return True,Play('cover',mark_side,'Stay goal-side of the assigned striker')
+
+
 def choose_defense(radar, attack_right=True, *, can_switch=True, after_loss=False,
-                   previous=None, sample_seconds=0, hunt_ball=False):
+                   previous=None, sample_seconds=0, hunt_ball=False, protect_center=False):
     if not radar.controls_visible or radar.phase not in ('opponent', 'loose') or radar.selected is None or radar.ball is None:
         return None
     x, y = radar.ball
@@ -464,16 +531,36 @@ def choose_defense(radar, attack_right=True, *, can_switch=True, after_loss=Fals
     better = min(outfield, key=lambda p: dist(p, radar.ball), default=None)
     loose = radar.phase == 'loose'
     rival_distance = nearest(radar.ball, radar.opponents)
+    advancing = bool(previous and previous.ball and .15 <= sample_seconds <= .5
+                     and (previous.ball[0]-x)*side >= 4*sample_seconds
+                     and dist(previous.ball,radar.ball) <= 42*sample_seconds)
+    central_threat = (protect_center and threat <= 76 and abs(y-PITCH_H/2) <= 34
+                      and (not loose or rival_distance <= 13 or advancing))
     if can_switch and better is not None:
         better_gap = dist(better, radar.ball)
         can_recover = loose and gap >= 24 and better_gap+11 < min(gap, rival_distance+8)
         can_press = hunt_ball and not loose and threat > 83 and better_gap <= 24 and better_gap+9 < gap
-        if keeper or can_recover or can_press:
+        if keeper or (can_recover or can_press) and not central_threat:
             return Play('switch', better, 'Get a closer goal-side outfielder onto the ball')
     if keeper:
         return None
     cover = any(6 <= (sx-p[0])*side < 42 and abs(p[1]-sy) < 31 for p in outfield)
     if loose and not -1 <= y <= PITCH_H+1:
+        return None
+    if central_threat:
+        screen = defensive_lane_point(radar.ball, goal, radar.selected, start=8)
+        offset = dist(radar.selected, screen)
+        covered_by_other = lane_clearance(radar.ball, goal, tuple(p for p in outfield
+                                                              if dist(p,radar.selected)>4)) <= 6
+        if goal_side and gap <= 10 and (covered_by_other or offset < 5):
+            return Play('press', radar.ball, 'Close the central shooter with cover in place')
+        nearer = min(outfield, key=lambda p: dist(p,screen), default=None)
+        if (can_switch and nearer is not None and offset >= 23 and dist(nearer,screen) <= 11
+                and dist(nearer,screen)+15 < offset):
+            return Play('switch', nearer, 'Select the goal-side defender covering the central shot')
+        if offset >= 4:
+            return Play('cover', screen, 'Close the central shot lane first',
+                        lane=(radar.ball,goal), dash=offset >= 15)
         return None
     wide_threat = threat <= 58 and abs(y-PITCH_H/2) >= 34
     central_cover = any(abs(px-goal_x) < threat+9 and abs(py-PITCH_H/2) < 27

@@ -118,3 +118,13 @@ For the yellow-home / green-away radar palette (tested on Tampines Rovers vs.
 Hibernian), set `$env:EFOOTBALL_RADAR_PROFILE = 'gold-mint'` before running the
 offline controller. Use this preset only with that colour pairing and side assignment.
 Clear the setting for the original blue/red and light kit profiles.
+
+## Experimental pitch-camera controller
+
+This experimental controller is for local AI matches on a personally controlled Android device connected through ADB. Start or pause the match yourself and pick the correct kit colors and attack direction for the current half. The latest pressure and outlet changes are offline-tested; a live take-on has not been verified.
+
+```console
+python match_pitch_only.py --camera-profile mid-range --own-kit red --rival-kit yellow --solo-carry-first --attack-left --no-record-video --runtime-seconds 45 --output local-runs/matches
+```
+
+Omit `--attack-left` when your current half attacks right. Use `--observe-only` to run the view without sending game input. Enable `EFOOTBALL_LIVE_VIEW=1` for the live frame and `EFOOTBALL_FRAME_AUDIT=1` for an optional sampled HTML replay. On Windows, `pythonw live_input_hud.py` opens the read-only monitor. The bundled continuous-steering helper is used by this runner; the original helper remains the default for the older runner.
